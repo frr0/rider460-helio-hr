@@ -74,6 +74,14 @@ def load(name):
     return data
 
 
+def attribute(d, name):
+    try:
+        with open(f'{d}/{name}') as f:
+            return f.read().strip()
+    except OSError:
+        return ''
+
+
 def find_disk():
     for block in glob.glob('/sys/block/sd*'):
         d = os.path.realpath(block + '/device')
@@ -81,8 +89,8 @@ def find_disk():
             d = os.path.dirname(d)
         if d == '/':
             continue
-        vendor, product, name = (open(f'{d}/{n}').read().strip() for n in ('idVendor', 'idProduct', 'product'))
-        if (vendor, product) == ('0483', '5720'):
+        if (attribute(d, 'idVendor'), attribute(d, 'idProduct')) == ('0483', '5720'):
+            name = attribute(d, 'product')
             if name != 'nRF52 USB MSC Demo':
                 sys.exit(f'Bryton found, but not in Engineer Mode ({name!r}); nothing sent')
             return '/dev/' + os.path.basename(block)
@@ -90,22 +98,32 @@ def find_disk():
 
 
 def read(disk, sub, k):
-    assert sub in (0x04, 0x0d) and 0 <= k < 0x10000
+    if sub not in (0x04, 0x0d) or not 0 <= k < 0x10000:
+        raise ValueError('refused read command')
     cdb = bytes([0x28, 0, 0, 0, k >> 8, k & 255, sub, 0, CHUNK // 512, 0])
     r = subprocess.run(['sg_raw', '-R', '-b', '-r', str(CHUNK), disk] + [f'{b:02x}' for b in cdb], capture_output=True)
     if r.returncode or len(r.stdout) != CHUNK:
-        sys.exit(f'read {sub:#x} chunk {k} failed: {r.stderr.decode()[-300:]}')
+        raise OSError(f'read {sub:#x} chunk {k} failed: {r.stderr.decode()[-300:]}')
     return r.stdout
 
 
 def write(disk, k, data):
     """An even chunk erases its 4 KB page and writes the first half, the odd one writes the second half."""
-    assert k in WRITABLE and len(data) == CHUNK
+    if k not in WRITABLE or len(data) != CHUNK:
+        raise ValueError('refused write')
     cdb = bytes([0x2a, 0, 0, 0, k >> 8, k & 255, 0x0c, 0, CHUNK // 512, 0])
     with tempfile.NamedTemporaryFile() as f:
         f.write(data); f.flush()
         r = subprocess.run(['sg_raw', '-s', str(CHUNK), '-i', f.name, disk] + [f'{b:02x}' for b in cdb], capture_output=True)
     return r.returncode == 0
+
+
+def matches(disk, k, data):
+    try:
+        return read(disk, 0x0d, k) == data
+    except OSError as e:
+        print(e)
+        return False
 
 
 def main(argv):
@@ -137,15 +155,18 @@ def main(argv):
     for page in sorted({k & ~1 for k in todo}):
         for attempt in (1, 2, 3):
             sent = [write(disk, k, want[k*CHUNK:(k+1)*CHUNK]) for k in (page, page + 1)]
-            good = all(sent) and all(read(disk, 0x0d, k) == want[k*CHUNK:(k+1)*CHUNK] for k in (page, page + 1))
+            good = all(sent) and all(matches(disk, k, want[k*CHUNK:(k+1)*CHUNK]) for k in (page, page + 1))
             print(f'page {BASE + page*CHUNK:#x} attempt {attempt}: {"ok" if good else "FAILED"}')
             if good:
                 break
-    left = [k for k in APP if read(disk, 0x0d, k) != want[k*CHUNK:(k+1)*CHUNK]]
+    left = [k for k in APP if not matches(disk, k, want[k*CHUNK:(k+1)*CHUNK])]
     if left:
         sys.exit(f'RESULT: chunks {left} are WRONG. Do not reboot; run restore.')
     print(f'RESULT: {argv[0]} VERIFIED')
 
 
 if __name__ == '__main__':
-    main(sys.argv[1:])
+    try:
+        main(sys.argv[1:])
+    except OSError as e:
+        sys.exit(str(e))

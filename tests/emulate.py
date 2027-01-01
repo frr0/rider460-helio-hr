@@ -5,7 +5,7 @@ Needs the stock files in ./firmware:  uv run --no-project --with unicorn python 
 import os,struct,sys
 from unicorn import *; from unicorn.arm_const import *
 sys.path.insert(0,os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import rider460 as p
+sys.dont_write_bytecode=True;import rider460 as p
 STOCK=p.load('img.bin');PEER=p.peer_bytes('AA:BB:CC:DD:EE:FF')
 IMAGES={v:p.patched(STOCK,PEER,v)[0x1000:0xc2000] for v in('helio','helio-diag')};IMAGES['stock']=STOCK[0x1000:0xc2000]
 INIT=0x20006a34;DRIVERS=0x20006d28   # default heart rate record (values from the stock image), driver registry
@@ -80,6 +80,11 @@ s.ev(E(0x1f,0,b'\0\0'+want),E(0x21,0),E(0x23,0),E(0x52,0),E(0x55,0),E(0x26,0xfff
 ok('strap requests answered',s.seen==[(0x26,0xffff)] and ('0x75',0,want.hex()) in s.log);print('    ',s.log[-5:])
 s.ev(E(0x11,0,b'\x08'));n=len(s.log);ok('disconnect clears value, reconnects',s.shown() is None and s.log[-1][0]=='connect' and len(s.log)==n+1)
 s.ev(con(0,2),hvx(0,b'\0\x5a'));ok('value back after reconnecting',s.shown()==90)
+cfgs=[]
+for v,need in(('stock',0x20002a00),('helio',0x20005000),('helio',0x20003800)):
+    s=Sim(need,v);s.ble();cfgs.append((s.cfg[0x20],s.cfg[0x40]))
+ok('fallback configuration equals stock',cfgs[0]==cfgs[1])
+ok('two links: stock plus one link and one central role',cfgs[2]==(cfgs[0][0][:2]+b'\2'+cfgs[0][0][3:],cfgs[0][1][:2]+b'\1'+cfgs[0][1][3:]))
 s=Sim();s.boot();s.fail={0x8c};s.poll();s.poll();ok('failed connect retried',[x[0] for x in s.log].count('connect')==2)
 s=Sim();s.boot();s.poll();s.fail={0xa3};s.ev(con(0,2));ok('failed subscribe drops link',s.log[-1]==('0x76',0,0x13))
 s=Sim(0x20005000);s.boot();ok('RAM fallback, no source, no connect',s.log==[('enable','two',4),('enable','stock',0)] and s.shown() is None and len(s.log)==2)
