@@ -1,0 +1,5 @@
+firmware/
+*.bin
+*.o
+*.elf
+__pycache__/
