@@ -15,7 +15,7 @@ firmware: a few hundred bytes are added to the original application.
 | Shows the strap's heart rate (bpm and % fields) | works on the device with every ANT+ source off; tested with the diagnostic variant, which has the same connection code |
 | Boots with a patched application | works on the device |
 | Write, read back and restore one page through Engineer Mode | works on the device |
-| `rider460.py` | `diag` used on the device; `apply`, `backup` and `restore` not yet |
+| `rider460.py` | `diag` and `apply` used on the device; `backup` and `restore` not yet |
 | Reconnect after going out of range | emulator only |
 | Battery use, heart rate in recorded rides | not measured yet |
 
