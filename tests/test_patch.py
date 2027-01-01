@@ -14,8 +14,10 @@ def image():
 
 class Patch(unittest.TestCase):
     def test_source_matches_json(self):
-        out = subprocess.run([ROOT + '/src/build.sh'], capture_output=True, text=True, check=True).stdout
-        self.assertEqual(json.loads(out), json.load(open(ROOT + '/src/helio.json')))
+        for name, args in (('helio', []), ('helio-diag', ['--defsym', 'DIAG=1'])):
+            out = subprocess.run([ROOT + '/src/build.sh'] + args, capture_output=True, text=True, check=True).stdout
+            with open(f'{ROOT}/src/{name}.json') as f:
+                self.assertEqual(json.loads(out), json.load(f))
 
     def test_only_writable_chunks_change(self):
         a, b = image(), r.patched(image(), r.peer_bytes('AA:BB:CC:DD:EE:FF'))
@@ -28,6 +30,8 @@ class Patch(unittest.TestCase):
         for kind in ('public', 'random'):
             new = r.patched(img, r.peer_bytes('AA:BB:CC:DD:EE:FF', kind))
             self.assertEqual(r.identify(new, img), f'patched (strap AA:BB:CC:DD:EE:FF, {kind})')
+            diag = r.patched(img, r.peer_bytes('AA:BB:CC:DD:EE:FF', kind), 'helio-diag')
+            self.assertEqual(r.identify(diag, img), f'diagnostic patch (strap AA:BB:CC:DD:EE:FF, {kind})')
             self.assertIsNone(r.identify(new[:0x2000] + b'\1' + new[0x2001:], img))
 
     def test_refuses_other_firmware_and_bad_address(self):

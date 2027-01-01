@@ -4,6 +4,8 @@
   rider460.py status                       show what is installed (read-only)
   rider460.py backup FILE                  save a full dump of the device (read-only)
   rider460.py apply MAC [public|random]    install the patch for the strap with this address
+  rider460.py diag MAC [public|random]     same patch, but without a heart rate it shows the connection stage:
+                                           150 BLE setup failed, 165 connect refused, 180 searching, 195 no data yet
   rider460.py restore                      put the stock application pages back
 
 Needs root, sg_raw (sg3_utils), the device in Engineer Mode, and the stock img.bin and iap.bin in ./firmware.
@@ -25,8 +27,9 @@ BASE = 0x30000                      # img.bin offset 0 = flash 0x30000; chunks 0
 APP = range(2, 386)                 # 0x31000..0xf0fff; page 0xf1000 is rewritten by the device (language)
 PAGES = (0xa7000, 0xc5000, 0xe7000, 0xf0000)
 WRITABLE = [(p - BASE) // CHUNK + i for p in PAGES for i in (0, 1)]
-PEER = 0xf0aac                      # address type and address inside the patch
-STOCK_BYTES = {0xa7588: '1ef070fa', 0xc5aba: '00bf04a1', 0xe784e: '08b95148', 0xe77f4: '9fed670a'}
+PEER = 0xf0900                      # address type and address inside the patch
+STOCK_BYTES = {0xa7588: '1ef070fa', 0xc5aba: '00bf04a1', 0xe784e: '08b95148', 0xe77f4: '9fed670a',
+               0xe7830: 'fff796ff', 0xe7954: '95f82800'}
 
 
 def peer_bytes(mac, kind='public'):
@@ -35,9 +38,9 @@ def peer_bytes(mac, kind='public'):
     return bytes([2 if kind == 'random' else 0]) + bytes.fromhex(mac.replace(':', ''))[::-1]
 
 
-def patched(img, peer):
+def patched(img, peer, variant='helio'):
     out = bytearray(img)
-    with open(os.path.join(HERE, 'src', 'helio.json')) as f:
+    with open(os.path.join(HERE, 'src', variant + '.json')) as f:
         parts = [(int(a, 16), bytes.fromhex(h)) for a, h in json.load(f)]
     for addr, new in parts:
         o = addr - BASE
@@ -54,8 +57,9 @@ def identify(now, img):
     if now[lo:hi] == img[lo:hi]:
         return 'stock'
     peer = now[PEER-BASE:PEER-BASE+7]
-    if peer[0] in (0, 2) and now[lo:hi] == patched(img, peer)[lo:hi]:
-        return f'patched (strap {peer[:0:-1].hex(":").upper()}, {"random" if peer[0] else "public"})'
+    for variant, label in (('helio', 'patched'), ('helio-diag', 'diagnostic patch')):
+        if peer[0] in (0, 2) and now[lo:hi] == patched(img, peer, variant)[lo:hi]:
+            return f'{label} (strap {peer[:0:-1].hex(":").upper()}, {"random" if peer[0] else "public"})'
     return None
 
 
@@ -105,11 +109,13 @@ def write(disk, k, data):
 
 
 def main(argv):
-    shapes = {'status': (1,), 'restore': (1,), 'backup': (2,), 'apply': (2, 3)}
+    shapes = {'status': (1,), 'restore': (1,), 'backup': (2,), 'apply': (2, 3), 'diag': (2, 3)}
     if not argv or len(argv) not in shapes.get(argv[0], ()):
         sys.exit(__doc__)
     img, iap = load('img.bin'), load('iap.bin')
-    want = patched(img, peer_bytes(*argv[1:])) if argv[0] == 'apply' else img
+    want = img
+    if argv[0] in ('apply', 'diag'):
+        want = patched(img, peer_bytes(*argv[1:]), 'helio' if argv[0] == 'apply' else 'helio-diag')
     disk = find_disk()
     if int.from_bytes(read(disk, 0x04, 0)[:4], 'little') != sum(iap):
         sys.exit('unexpected bootloader; nothing written')
@@ -126,8 +132,8 @@ def main(argv):
     if argv[0] == 'status':
         return
     todo = [k for k in APP if now[k*CHUNK:(k+1)*CHUNK] != want[k*CHUNK:(k+1)*CHUNK]]
-    if any(k not in WRITABLE for k in todo) or argv[0] == 'apply' and not state:
-        sys.exit('the application is not stock R045 with or without this patch; nothing written')
+    if any(k not in WRITABLE for k in todo):    # the patched pages may hold another version of this patch
+        sys.exit('the application differs from stock R045 outside the patched pages; nothing written')
     for page in sorted({k & ~1 for k in todo}):
         for attempt in (1, 2, 3):
             sent = [write(disk, k, want[k*CHUNK:(k+1)*CHUNK]) for k in (page, page + 1)]

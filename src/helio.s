@@ -5,12 +5,17 @@
 .fpu fpv4-sp-d16
 .thumb
 .equ REC,  0x20036618
+.equ INIT, 0x20006a34         @ record that the heart rate init copies over REC
+.equ ON,   0x18              @ stock: 1 = a heart rate sensor is in use
+.equ STATE, 0x28             @ stock: ANT state, 4 or more = connected
 .equ LINK, 0x29              @ 0 idle, 0xfe connecting, else conn_handle + 1
 .equ BPM,  0x2a              @ 0 = none
 .equ TWO,  0x2b              @ 1 = two-link configuration active
 .equ HRM_VALUE, 0x5f         @ attribute handles read from the strap
 .equ HRM_CCCD,  0x60
 .text
+peer: .byte 0, 0, 0, 0, 0, 0, 0      @ type << 1, then address LSB first; filled in by rider460.py
+.balign 4                    @ first, so that its address never moves
 
 @ ---- replaces the call at 0xa7588; r0 = &ram_base
 .global ble_enable
@@ -34,6 +39,8 @@ ble_enable:
     cbnz r0, 1f
     movs r1, #1
     strb.w r1, [r7, #TWO]
+    ldr  r0, =INIT           @ the heart rate init may still have to run
+    strb.w r1, [r0, #TWO]
     b    2f
 1:  str  r5, [r4]            @ fall back to the stock configuration
     movs r0, #1
@@ -108,7 +115,8 @@ on_event:
     svc  #0x76
     b    swallow
 1:  ldrb.w r1, [r5, #LINK]
-    cbz  r1, deliver
+    cmp  r1, #0
+    beq  deliver
     cmp  r1, #0xfe
     beq  deliver
     adds r2, r6, #1
@@ -134,7 +142,7 @@ on_event:
 3:  cmp  r0, #0x1f           @ CONN_PARAM_UPDATE_REQUEST: accept
     bne  4f
     mov  r0, r6
-    adds r1, r4, #6
+    add.w r1, r4, #8         @ GAP event parameters are 4-byte aligned
     svc  #0x75
     b    swallow
 4:  cmp  r0, #0x21           @ PHY_UPDATE_REQUEST: auto
@@ -175,19 +183,20 @@ deliver:
     ldr  r1, =0xc5ad0        @ what the replaced adr computed
     bx   lr
 
-@ ---- replaces cbnz/ldr at 0xe784e; r0 = stock "sensor enabled", r4 = REC; returns value to store
-.global hr_read
+@ ---- replaces the call at 0xe7830, run by the sensor task on every cycle; returns "sensor enabled"
+@ Reads only happen once a source is connected, so the link has to be started from here.
+.global hr_poll
 .thumb_func
-hr_read:
-    push {r4-r6, lr}
-    mov  r5, r0
+hr_poll:
+    push {r4, lr}
+    ldr  r4, =REC
     ldrb.w r0, [r4, #TWO]
     cbz  r0, 1f
     ldrb.w r0, [r4, #LINK]
     cbnz r0, 1f
     movs r0, #0xfe
     strb.w r0, [r4, #LINK]
-    adr  r0, peer
+    adr.w r0, peer
     adr  r1, scan
     adr  r2, conn
     movs r3, #1
@@ -195,29 +204,73 @@ hr_read:
     cbz  r0, 1f
     movs r0, #0
     strb.w r0, [r4, #LINK]
-1:  ldrb.w r0, [r4, #BPM]
+1:  bl   value
+    cbz  r0, 2f
+    movs r0, #1              @ no ANT sensor needs to be paired
+    strb.w r0, [r4, #ON]
+2:  bl   ENABLED
+    pop  {r4, pc}
+
+@ returns the value to show, 0 = none; r4 = REC
+value:
+    ldrb.w r0, [r4, #BPM]
+.ifdef DIAG                  @ no heart rate: show how far the connection got
+    cbnz r0, 1f
+    movs r0, #150            @ two-link configuration not active
+    ldrb.w r1, [r4, #TWO]
+    cbz  r1, 1f
+    movs r0, #165            @ connect refused, or not started
+    ldrb.w r1, [r4, #LINK]
+    cbz  r1, 1f
+    movs r0, #180            @ looking for the strap
+    cmp  r1, #0xfe
+    beq  1f
+    movs r0, #195            @ connected, no heart rate received
+1:
+.endif
+    bx   lr
+
+@ ---- replaces ldrb at 0xe7954; r5 = REC; the stock code asks "connected?" before using a source
+.global hr_state
+.thumb_func
+hr_state:
+    push {r1, r4, r5, lr}
+    mov  r4, r5
+    bl   value
+    cbz  r0, 1f
+    movs r0, #5
+    pop  {r1, r4, r5, pc}
+1:  ldrb.w r0, [r4, #STATE]
+    pop  {r1, r4, r5, pc}
+
+@ ---- replaces cbnz/ldr at 0xe784e; r0 = stock "sensor enabled", r4 = REC; returns value to store
+.global hr_read
+.thumb_func
+hr_read:
+    push {r5, lr}
+    mov  r5, r0
+    bl   value
     cbz  r0, 2f
     vmov s0, r0
     vcvt.f32.u32 s0, s0
     vmov r0, s0
-    pop  {r4-r6, pc}
+    pop  {r5, pc}
 2:  ldr  r0, [r4]
     cbnz r5, 3f
     ldr  r0, =0x477fff00     @ 65535.0 = no value (stock)
-3:  pop  {r4-r6, pc}
+3:  pop  {r5, pc}
 
 @ ---- replaces vldr at 0xe77f4; s0 = integer, converted by the caller
 .global hr_update
 .thumb_func
 hr_update:
-    ldrb.w r0, [r4, #BPM]
+    push {r1, lr}
+    bl   value
     cbnz r0, 1f
     movw r0, #65535
 1:  vmov s0, r0
-    bx   lr
+    pop  {r1, pc}
 
-.balign 4
-peer: .byte 0, 0, 0, 0, 0, 0, 0      @ type << 1, then address LSB first; filled in by rider460.py
 .balign 4
 scan: .byte 0, 1
       .hword 320, 40, 0       @ 200 ms interval, 25 ms window, no timeout

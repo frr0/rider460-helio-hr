@@ -9,3 +9,7 @@ bl hr_read
 bl hr_update
 .section .h4,"ax"
 bl on_event
+.section .h5,"ax"
+bl hr_poll
+.section .h6,"ax"
+bl hr_state

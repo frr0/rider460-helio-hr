@@ -1,1 +1,1 @@
-SECTIONS { .h1 0xa7588 : {*(.h1)} .h2 0xe784e : {*(.h2)} .h3 0xe77f4 : {*(.h3)} .h4 0xc5aba : {*(.h4)} .text 0xf0900 : {*(.text)} /DISCARD/ : {*(.ARM.attributes)} }
+SECTIONS { .h1 0xa7588 : {*(.h1)} .h2 0xe784e : {*(.h2)} .h3 0xe77f4 : {*(.h3)} .h4 0xc5aba : {*(.h4)} .h5 0xe7830 : {*(.h5)} .h6 0xe7954 : {*(.h6)} .text 0xf0900 : {*(.text)} /DISCARD/ : {*(.ARM.attributes)} }
