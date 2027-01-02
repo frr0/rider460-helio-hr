@@ -17,7 +17,7 @@ firmware: a few hundred bytes are added to the original application.
 | Write, read back and restore one page through Engineer Mode | works on the device |
 | `rider460.py` | `diag` and `apply` used on the device; `backup` and `restore` not yet |
 | Reconnect after going out of range | emulator only |
-| Heart rate in recorded rides (record field, average, maximum) | emulator only; missing on the device before this was added |
+| Heart rate in recorded rides | FIT record field: emulator only; average and maximum: from reading the code. All were missing on the device before this was added |
 | Downloading rides with the Bryton phone app | **does not work** on the device with the patch installed; cause under investigation. Copy `Activities/*.fit` over USB instead |
 | Battery use | not measured yet |
 
