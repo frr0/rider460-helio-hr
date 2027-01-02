@@ -12,13 +12,13 @@ firmware: a few hundred bytes are added to the original application.
 
 | | |
 |---|---|
-| Shows the strap's heart rate (bpm and % fields) | works on the device with every ANT+ source off; tested with the diagnostic variant, which has the same connection code |
+| Shows the strap's heart rate (bpm and % fields) | works on the device with every ANT+ source off |
 | Boots with a patched application | works on the device |
 | Write, read back and restore one page through Engineer Mode | works on the device |
-| `rider460.py` | `diag` and `apply` used on the device; `backup` and `restore` not yet |
+| `rider460.py` | `backup`, `diag` and `apply` used on the device; `restore` not yet |
 | Reconnect after going out of range | emulator only |
-| Heart rate in recorded rides | FIT record field: emulator only; average and maximum: from reading the code. All were missing on the device before this was added |
-| Downloading rides with the Bryton phone app | **does not work** on the device with the patch installed; cause under investigation. Copy `Activities/*.fit` over USB instead |
+| Heart rate in recorded rides | works on the device: heart rate curve, average and maximum were present in a short test ride |
+| Downloading rides with the Bryton phone app | works on the device: the test ride was downloaded. The first version of the patch broke this; if you installed it, run `apply` again |
 | Battery use | not measured yet |
 
 ## Requirements
@@ -81,7 +81,7 @@ update is expected to remove the patch.
 ## How it works
 
 The application runs on a Nordic nRF52840-class chip with a SoftDevice whose BLE API matches the public S140 headers.
-Stock firmware configures one peripheral link (the phone) and no central links. The patch hooks seven places:
+Stock firmware configures one peripheral link (the phone) and no central links. The patch hooks these places:
 
 | Address | Hook |
 |---|---|
@@ -92,6 +92,7 @@ Stock firmware configures one peripheral link (the phone) and no central links. 
 | `0xe784e` | heart rate read: returns the strap's value |
 | `0xe77f4` | heart rate update: uses the strap's value when no ANT sensor is connected |
 | `0x9d04e` | start of a ride: "record heart rate?" is yes even without a paired ANT sensor |
+| `0xc5c18`, `0xc5c6c`, `0xc5cd0`, `0xc5cf2`, `0xc5d54`, `0xc5d6a`, `0xc5d74` | stock GATT module (MTU and data length): works for the phone on any connection handle, not only 0 |
 
 The new code sits in zero padding at `0xf0900`. Without the strap, the stock heart rate path is kept, including ANT
 sensors. The strap takes priority when both are present. The device looks for the strap whenever it is on, not only

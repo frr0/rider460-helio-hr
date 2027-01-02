@@ -283,6 +283,63 @@ hr_record:
     ldrb.w r0, [r4, #TWO]
 1:  pop  {r4, pc}
 
+@ ---- stock GATT module (MTU and data length), written for connection handle 0 only
+@ The phone gets another handle when the strap link, or the search for it, holds 0. The module keeps one link record,
+@ so it is shown handle 0, and the real one is put back wherever it leaves the module. r6 = module context there.
+.equ GATT_HANDLE, 14         @ padding in the context, before its callback pointer
+
+@ replaces the handle check at 0xc5c18; r0 = event, r1 = context
+.global gatt_event
+.thumb_func
+gatt_event:
+    ldrh r2, [r0, #4]
+    movw r3, #0xffff         @ event without a connection
+    cmp  r2, r3
+    beq  1f
+    push {r0, r2, r4, lr}
+    strh r2, [r1, #GATT_HANDLE]
+    movs r3, #0
+    strh r3, [r0, #4]
+    mov  r2, r0
+    bl   GATT_STOCK
+    pop  {r0, r2, r4, lr}
+    strh r2, [r0, #4]        @ other observers get the same event
+1:  bx   lr
+
+@ replaces movs r0, #0 / svc at 0xc5c6c and 0xc5d74; r1 = MTU
+.global gatt_mtu_request
+.thumb_func
+gatt_mtu_request:
+    ldrh r0, [r6, #GATT_HANDLE]
+    svc  #0xa5
+    bx   lr
+
+@ replaces strb r0, [r7, #4] / svc at 0xc5cf2; r0 = 0, r1 = MTU
+.global gatt_mtu_reply
+.thumb_func
+gatt_mtu_reply:
+    strb r0, [r7, #4]
+    ldrh r0, [r6, #GATT_HANDLE]
+    svc  #0xb5
+    bx   lr
+
+@ replaces the call at 0xc5d6a; r1 = data length
+.global gatt_data_length
+.thumb_func
+gatt_data_length:
+    ldrh r0, [r6, #GATT_HANDLE]
+    b.w  DATA_LENGTH
+
+@ replaces the callback calls at 0xc5cd0 and 0xc5d54; r1 = module event, handle at +2
+.global gatt_callback
+.thumb_func
+gatt_callback:
+    ldrh r0, [r6, #GATT_HANDLE]
+    strh r0, [r1, #2]
+    mov  r0, r6
+    ldr  r2, [r6, #16]
+    bx   r2
+
 .balign 4
 scan: .byte 0, 1
       .hword 320, 40, 0       @ 200 ms interval, 25 ms window, no timeout

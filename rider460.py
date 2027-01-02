@@ -29,7 +29,9 @@ PAGES = (0x9d000, 0xa7000, 0xc5000, 0xe7000, 0xf0000)
 WRITABLE = [(p - BASE) // CHUNK + i for p in PAGES for i in (0, 1)]
 PEER = 0xf0900                      # address type and address inside the patch
 STOCK_BYTES = {0xa7588: '1ef070fa', 0xc5aba: '00bf04a1', 0xe784e: '08b95148', 0xe77f4: '9fed670a',
-               0xe7830: 'fff796ff', 0xe7954: '95f82800', 0x9d04e: 'd2f770fb'}
+               0xe7830: 'fff796ff', 0xe7954: '95f82800', 0x9d04e: 'd2f770fb',
+               0xc5c18: '02469088', 0xc5c6c: '0020a5df', 0xc5cd0: '32699047', 0xc5cf2: '3871b5df',
+               0xc5d54: '30469047', 0xc5d6a: 'fff705ff', 0xc5d74: '0020a5df'}
 
 
 def peer_bytes(mac, kind='public'):
