@@ -13,3 +13,5 @@ bl on_event
 bl hr_poll
 .section .h6,"ax"
 bl hr_state
+.section .h7,"ax"
+bl hr_record

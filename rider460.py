@@ -12,7 +12,7 @@ Needs root, sg_raw (sg3_utils), the device in Engineer Mode, and the stock img.b
 
 The bootloader dispatches on CDB byte 6 WITHOUT checking the opcode, so even a READ can write or erase flash.
 Only sub-commands 0x04 (bootloader sum), 0x0d (2 KB readback) and 0x0c (2 KB write) are ever sent from here,
-and 0x0c only to the four application pages in PAGES.
+and 0x0c only to the five application pages in PAGES.
 """
 import glob, hashlib, json, os, re, subprocess, sys, tempfile
 
@@ -25,11 +25,11 @@ SHA256 = {
 CHUNK = 2048
 BASE = 0x30000                      # img.bin offset 0 = flash 0x30000; chunks 0/1 are the DFU settings
 APP = range(2, 386)                 # 0x31000..0xf0fff; page 0xf1000 is rewritten by the device (language)
-PAGES = (0xa7000, 0xc5000, 0xe7000, 0xf0000)
+PAGES = (0x9d000, 0xa7000, 0xc5000, 0xe7000, 0xf0000)
 WRITABLE = [(p - BASE) // CHUNK + i for p in PAGES for i in (0, 1)]
 PEER = 0xf0900                      # address type and address inside the patch
 STOCK_BYTES = {0xa7588: '1ef070fa', 0xc5aba: '00bf04a1', 0xe784e: '08b95148', 0xe77f4: '9fed670a',
-               0xe7830: 'fff796ff', 0xe7954: '95f82800'}
+               0xe7830: 'fff796ff', 0xe7954: '95f82800', 0x9d04e: 'd2f770fb'}
 
 
 def peer_bytes(mac, kind='public'):
