@@ -8,13 +8,17 @@
                                            150 BLE setup failed, 165 connect refused, 180 searching, 195 no data yet
   rider460.py restore                      put the stock application pages back
 
+Options for apply and diag:
+  --garmin-fit                             rides name a Garmin Edge 1050 as their recorder
+  --trainer SETTINGS                       also connect to one BLE smart trainer; trainer_probe.py prints SETTINGS
+
 Needs root, sg_raw (sg3_utils), the device in Engineer Mode, and the stock img.bin and iap.bin in ./firmware.
 
 The bootloader dispatches on CDB byte 6 WITHOUT checking the opcode, so even a READ can write or erase flash.
 Only sub-commands 0x04 (bootloader sum), 0x0d (2 KB readback) and 0x0c (2 KB write) are ever sent from here,
-and 0x0c only to the five application pages in PAGES.
+and 0x0c only to the seven application pages in PAGES.
 """
-import glob, hashlib, json, os, re, subprocess, sys, tempfile
+import glob, hashlib, json, os, re, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIRMWARE = os.path.join(HERE, 'firmware')
@@ -25,13 +29,16 @@ SHA256 = {
 CHUNK = 2048
 BASE = 0x30000                      # img.bin offset 0 = flash 0x30000; chunks 0/1 are the DFU settings
 APP = range(2, 386)                 # 0x31000..0xf0fff; page 0xf1000 is rewritten by the device (language)
-PAGES = (0x9d000, 0xa7000, 0xc5000, 0xe7000, 0xf0000)
+PAGES = (0x9c000, 0x9d000, 0xa7000, 0xb9000, 0xc5000, 0xe7000, 0xf0000)
 WRITABLE = [(p - BASE) // CHUNK + i for p in PAGES for i in (0, 1)]
-PEER = 0xf0900                      # address type and address inside the patch
+PEER = 0xf0900                      # settings inside the patch: strap, FIT flag, trainer
+SETTINGS = 26
+NO_TRAINER = b'\xff' + bytes(17)
 STOCK_BYTES = {0xa7588: '1ef070fa', 0xc5aba: '00bf04a1', 0xe784e: '08b95148', 0xe77f4: '9fed670a',
                0xe7830: 'fff796ff', 0xe7954: '95f82800', 0x9d04e: 'd2f770fb',
                0xc5c18: '02469088', 0xc5c6c: '0020a5df', 0xc5cd0: '32699047', 0xc5cf2: '3871b5df',
-               0xc5d54: '30469047', 0xc5d6a: 'fff705ff', 0xc5d74: '0020a5df'}
+               0xc5d54: '30469047', 0xc5d6a: 'fff705ff', 0xc5d74: '0020a5df',
+               0x9c39e: 'adf80a10', 0xb9534: 'dcf7b0bf'}
 
 
 def peer_bytes(mac, kind='public'):
@@ -40,7 +47,19 @@ def peer_bytes(mac, kind='public'):
     return bytes([2 if kind == 'random' else 0]) + bytes.fromhex(mac.replace(':', ''))[::-1]
 
 
-def patched(img, peer, variant='helio'):
+def trainer_bytes(text):
+    """MAC,public|random,data,data CCCD,control,control CCCD,highest resistance (handles and resistance as numbers)"""
+    mac, kind, *numbers = text.split(',') if text.count(',') == 6 else sys.exit('expected the line from trainer_probe.py')
+    try:
+        numbers = [int(n, 0) for n in numbers]
+        if not all(0 <= n <= 0xffff for n in numbers) or not numbers[0] or not numbers[1]:
+            raise ValueError
+    except ValueError:
+        sys.exit('wrong number in the trainer settings')
+    return peer_bytes(mac, kind) + bytes(1) + struct.pack('<5H', *numbers)
+
+
+def patched(img, peer, variant='helio', garmin=False, trainer=NO_TRAINER):
     out = bytearray(img)
     with open(os.path.join(HERE, 'src', variant + '.json')) as f:
         parts = [(int(a, 16), bytes.fromhex(h)) for a, h in json.load(f)]
@@ -49,7 +68,7 @@ def patched(img, peer, variant='helio'):
         if out[o:o+len(new)] != bytes.fromhex(STOCK_BYTES.get(addr, '00' * len(new))):
             sys.exit(f'{addr:#x}: stock bytes not found; nothing written')
         out[o:o+len(new)] = new
-    out[PEER-BASE:PEER-BASE+7] = peer
+    out[PEER-BASE:PEER-BASE+SETTINGS] = peer + bytes([garmin]) + trainer
     return bytes(out)
 
 
@@ -58,10 +77,13 @@ def identify(now, img):
     lo, hi = APP.start * CHUNK, APP.stop * CHUNK
     if now[lo:hi] == img[lo:hi]:
         return 'stock'
-    peer = now[PEER-BASE:PEER-BASE+7]
+    settings = now[PEER-BASE:PEER-BASE+SETTINGS]
+    peer, garmin, trainer = settings[:7], settings[7] == 1, settings[8:]
     for variant, label in (('helio', 'patched'), ('helio-diag', 'diagnostic patch')):
-        if peer[0] in (0, 2) and now[lo:hi] == patched(img, peer, variant)[lo:hi]:
-            return f'{label} (strap {peer[:0:-1].hex(":").upper()}, {"random" if peer[0] else "public"})'
+        if peer[0] in (0, 2) and now[lo:hi] == patched(img, peer, variant, garmin, trainer)[lo:hi]:
+            extra = f', trainer {trainer[6:0:-1].hex(":").upper()}' if trainer != NO_TRAINER else ''
+            extra += ', rides as Garmin Edge 1050' if garmin else ''
+            return f'{label} (strap {peer[:0:-1].hex(":").upper()}, {"random" if peer[0] else "public"}{extra})'
     return None
 
 
@@ -129,13 +151,22 @@ def matches(disk, k, data):
 
 
 def main(argv):
+    argv, garmin, trainer = list(argv), False, NO_TRAINER
+    if argv and argv[0] in ('apply', 'diag'):
+        if '--garmin-fit' in argv:
+            argv.remove('--garmin-fit')
+            garmin = True
+        if '--trainer' in argv[:-1]:
+            i = argv.index('--trainer')
+            trainer = trainer_bytes(argv[i+1])
+            del argv[i:i+2]
     shapes = {'status': (1,), 'restore': (1,), 'backup': (2,), 'apply': (2, 3), 'diag': (2, 3)}
     if not argv or len(argv) not in shapes.get(argv[0], ()):
         sys.exit(__doc__)
     img, iap = load('img.bin'), load('iap.bin')
     want = img
     if argv[0] in ('apply', 'diag'):
-        want = patched(img, peer_bytes(*argv[1:]), 'helio' if argv[0] == 'apply' else 'helio-diag')
+        want = patched(img, peer_bytes(*argv[1:]), 'helio' if argv[0] == 'apply' else 'helio-diag', garmin, trainer)
     disk = find_disk()
     if int.from_bytes(read(disk, 0x04, 0)[:4], 'little') != sum(iap):
         sys.exit('unexpected bootloader; nothing written')
