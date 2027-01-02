@@ -36,9 +36,8 @@ t_resistance: .hword 0       @ highest resistance level, in units of 0.1
 .equ T_CAD,  4               @ rpm, 0xff = none
 .equ T_COUNT, 5
 .equ T_POWER, 6              @ W
-.equ T_OP,   8               @ waiting control command, 0 = none
-.equ T_CRR,  9
-.equ T_VALUE, 10
+.equ T_OP,   8               @ waiting control command, always read and written as one word:
+                             @ operation, rolling resistance, value (16 bits); 0 = none
 .equ T_SPEED, 12             @ mm/s, 0xffff = none
 .equ T_NEW,  14              @ 1 = values not yet handed to the stock driver
 .equ FEC,     0x2003646c     @ stock ANT+ FE-C receiver: state, 4 or more = connected
@@ -278,14 +277,7 @@ trainer_event:
     bne  2f
     movs r1, #0
     strb r1, [r2, #T_LINK]
-    bl   TRAINER_ON
-    ldr  r1, =FEC
-    cbz  r0, 0f              @ switched off: closed
-    ldrb r2, [r1]
-    cmp  r2, #4
-    blo  swallow
-    movs r0, #3              @ searching
-0:  strb r0, [r1]
+    bl   fec_lost
     b    swallow
 2:  cmp  r0, #0x39           @ notification or indication
     bne  request
@@ -295,7 +287,15 @@ trainer_event:
     bne  3f
     movs r0, #0
     strb r0, [r2, #T_BUSY]
-    mov  r0, r6
+    ldrb r0, [r4, #18]       @ result of a command: 5 = control not permitted, so ask for control again
+    cmp  r0, #5
+    bne  4f
+    ldrb r0, [r2, #T_STEP]
+    cmp  r0, #4
+    bne  4f
+    movs r0, #2
+    strb r0, [r2, #T_STEP]
+4:  mov  r0, r6
     svc  #0xa4               @ confirm the indication
     b    swallow
 3:  ldr.w r0, t_data
@@ -538,6 +538,17 @@ bike_data:
     strb r0, [r2, #T_NEW]
 4:  pop  {r4-r7, pc}
 
+@ The link is gone: a connected receiver goes back to searching. State 0 is left to the stock code: there it means that
+@ the ANT channel is closed, and a wrong 0 or a wrong 4 makes it open or close a channel twice, which blocks its queue.
+fec_lost:
+    ldr  r1, =FEC
+    ldrb r0, [r1]
+    cmp  r0, #4
+    blo  1f
+    movs r0, #3
+    strb r0, [r1]
+1:  bx   lr
+
 @ Sensor task cycle; r4 = REC. Returns 1 if the strap must not be searched now.
 trainer_poll:
     push {r4-r7, lr}
@@ -581,7 +592,14 @@ connected:
     b    poll_done
 1:  ldrb r0, [r5, #T_NEW]
     cbz  r0, 2f
+    ldr  r0, =FEC
+    ldrb r0, [r0]
+    cbz  r0, 2f              @ the stock code has not opened its channel yet
     bl   deliver_pages
+    ldrb r0, [r5, #T_LINK]
+    cbnz r0, 2f
+    bl   fec_lost            @ disconnected meanwhile
+    b    poll_done
 2:  ldrb r0, [r5, #T_BUSY]
     cbz  r0, 3f
     subs r0, #1
@@ -591,14 +609,18 @@ connected:
     ldrb r4, [r5, #T_STEP]
     movs r3, #1              @ length
     ldrh r1, [r6, #4]        @ control point
+    ldrh r0, [r6, #2]
+    mov  ip, r0
+    ldrh r0, [r6, #6]
+    movs r6, #0              @ command being sent
     cbz  r4, 4f
     cmp  r1, #0
     beq  poll_done
 4:  cmp  r4, #1
     bhi  6f
     ite  eq                  @ CCCDs: notifications for the data, indications for the control point
-    ldrheq r1, [r6, #6]
-    ldrhne r1, [r6, #2]
+    moveq r1, r0
+    movne r1, ip
     adds r2, r4, #1
     movs r3, #2
     b    write
@@ -608,12 +630,11 @@ connected:
     movs r2, #7              @ start or resume
     cmp  r4, #3
     beq  write
-    ldrb r2, [r5, #T_OP]
-    cmp  r2, #0
+    ldr  r6, [r5, #T_OP]
+    cmp  r6, #0
     beq  poll_done
-    movs r0, #0
-    strb r0, [r5, #T_OP]
-    ldrh r0, [r5, #T_VALUE]
+    uxtb r2, r6
+    lsrs r0, r6, #16
     cmp  r2, #0x11
     beq  7f
     orr  r2, r2, r0, lsl #8  @ resistance: 1 byte, power: 2 bytes
@@ -622,7 +643,7 @@ connected:
     subs r3, #2              @ 4 -> 2, 5 -> 3
     b    write
 7:  lsls r0, r0, #8          @ simulation: wind 0, grade, rolling resistance, wind coefficient 0.51 kg/m
-    ldrb r3, [r5, #T_CRR]
+    ubfx r3, r6, #8, #8
     orr  r0, r0, r3, lsl #24
     lsrs r3, r0, #8          @ bytes: 11 00 00 gradeL | gradeH crr cw
     uxtb r3, r3
@@ -643,7 +664,14 @@ write:                       @ r1 = attribute, r2 = first bytes, r3 = length
     mov  r1, sp
     svc  #0xa3
     cmp  r0, #0
-    bne  poll_done           @ setup writes are repeated; a lost command is replaced by the next one
+    bne  poll_done           @ not accepted: repeated in the next cycle
+    cbz  r6, 1f
+    add.w r1, r5, #T_OP      @ sent, unless a newer command has arrived
+    ldrex r2, [r1]
+    cmp  r2, r6
+    it   eq
+    strexeq r3, r0, [r1]
+1:
     movs r0, #50
     strb r0, [r5, #T_BUSY]
     cmp  r4, #4
@@ -655,7 +683,7 @@ write:                       @ r1 = attribute, r2 = first bytes, r3 = length
 @ Hands the values to the stock receiver as FE-C pages; r5 = TR
 deliver_pages:
     push {r4, r6, r7, lr}
-    sub  sp, #16             @ frame: +1 message, +2 channel, +3 page; decoder event at +12
+    sub  sp, #24             @ frame: +1 message, +2 channel, +3 page; decoder event (6 bytes) at +12
     ldr  r6, =FEC
     movs r0, #0
     strb r0, [r5, #T_NEW]
@@ -693,7 +721,7 @@ deliver_pages:
     mov  r0, sp
     add  r1, sp, #12
     bl   FEC_DECODE
-2:  add  sp, #16
+2:  add  sp, #24
     pop  {r4, r6, r7, pc}
 page:                        @ r0 = page number, r1 = bytes 1-2, r2 = bytes 4-6; byte 3 = 0, byte 7 = in use
     push {r4, lr}
@@ -723,6 +751,7 @@ trainer_send:
     subs r3, #1
     cmp  r3, #0xfd
     bhs  9f
+    mov.w ip, #0             @ rolling resistance
     ldrb r3, [r0]
     cmp  r3, #0x30           @ basic resistance, 0.5 %
     bne  1f
@@ -747,13 +776,14 @@ trainer_send:
     lsrs r1, r1, #1
     it   eq
     moveq r1, #40            @ the Rider sends 0
-    strb r1, [r2, #T_CRR]
+    mov  ip, r1
     ldrh.w r1, [r0, #5]
     subw r1, r1, #4000
     sub.w r1, r1, #16000
     movs r3, #0x11
-3:  strh r1, [r2, #T_VALUE]
-    strb r3, [r2, #T_OP]
+3:  orr  r3, r3, ip, lsl #8
+    orr  r3, r3, r1, lsl #16
+    str  r3, [r2, #T_OP]
 4:  movs r0, #0
     bx   lr
 9:  b.w  ANT_SEND

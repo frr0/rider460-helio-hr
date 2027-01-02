@@ -85,7 +85,8 @@ update is expected to remove the patch.
 Both are off unless given, and both can be added to `apply` and `diag`. To change them, run the command again.
 
 **`--garmin-fit`** writes manufacturer Garmin and product Edge 1050 (4440) into the `file_id` of each ride. The data and the
-serial number are not changed. Rides recorded earlier keep their name.
+serial number are not changed. Rides recorded earlier keep their name. Garmin Connect is
+reported to need the Unit ID of a real device for Training Status, challenges and badges; this option does not provide one.
 
 **`--trainer SETTINGS`** connects to one Bluetooth-only smart trainer that speaks FTMS. Get the settings on a Linux PC, while
 pedalling and with no app connected to the trainer:

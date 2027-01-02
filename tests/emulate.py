@@ -144,7 +144,7 @@ ok('Garmin option on: summary file as stock',file_id('trainer',2)==file_id('stoc
 CTL,FEC,MODE=0x20005efc,0x2003646c,0x20008fce   # trainer driver (+16 on, +17 present), FE-C receiver, 0 = known 1 = closed 2 = pairing
 STRAP,BIKE='00ffeeddccbbaa','02665544332211'
 def trainer(need=0x20003800,on=1,mode=0):
-    s=Sim(need,'trainer');s.u.mem_write(0x20004710,b'\xa5'*16);s.boot();s.u.mem_write(CTL+16,bytes([on,1]));s.u.mem_write(MODE,bytes([mode]))
+    s=Sim(need,'trainer');s.u.mem_write(0x20004710,b'\xa5'*16);s.boot();s.u.mem_write(CTL+16,bytes([on,1]));s.u.mem_write(MODE,bytes([mode]));s.u.mem_write(FEC,b'\2')   # 2 = the stock code has opened its ANT channel
     s.posts=[];s.ant=[]
     s.u.hook_add(UC_HOOK_CODE,lambda u,a,n,_:(s.posts.append((s.r(0),s.r(1),struct.unpack('<I',s.m(s.r(3)+4,4))[0])),s.stub(u,a,n,0)),begin=0x6fbf8,end=0x6fbf8)
     s.u.hook_add(UC_HOOK_CODE,lambda u,a,n,_:(s.ant.append(s.m(s.r(0),8)),s.stub(u,a,n,0)),begin=0x96498,end=0x96498);return s
@@ -173,7 +173,7 @@ s.ev(rsp(2));s.poll();ok('then control point CCCD',s.log[-1]==('write',2,'010032
 s.ev(rsp(2));s.poll();ok('then request control',s.log[-1]==('write',2,'0100310000000100','00',0))
 s.ev(rsp(2));n=len(s.log);s.poll();ok('command waits for its indication',len(s.log)==n)
 s.ev(ind(2));ok('indication confirmed',s.log[-1]==('0xa4',2,0x31));s.poll();ok('then start',s.log[-1][3]=='07');s.ev(rsp(2),ind(2));n=len(s.log);s.poll();ok('then idle',len(s.log)==n)
-s.ev(bike(2,struct.pack('<HHHh',0x44,3600,180,250)));ok('values are not decoded in the event task',s.m(FEC,1)==b'\0')
+s.ev(bike(2,struct.pack('<HHHh',0x44,3600,180,250)));ok('values are not decoded in the event task',s.m(FEC,1)==b'\2')
 s.poll();f=fec(s);print('    ',f);ok('36 km/h, 90 rpm, 250 W through the stock FE-C decoder; connected',f[0]==5 and abs(f[1]-36)<.1 and f[2:4]==(90,250))
 ID=0x5566|1;ok('stock "trainer connected" message with the ID',s.posts==[(8,3,ID)] and f[4]==ID)
 s.ev(bike(2,struct.pack('<HHHH3sHh',0x6e|0,3000,0,160,b'\0\0\0',5,200)[:13]));s.poll()
@@ -194,7 +194,20 @@ ok('busy: newest command kept, sent after the wait even without an answer',len(s
 s.ev(E(0x11,2,b'\x08'));ok('trainer lost: searching; strap and phone unaffected',s.m(FEC,1)==b'\3' and s.shown()==88 and calls(s)[-1]==BIKE)
 s.go(0xa6712,0x100000,100);ok('without a BLE trainer commands go to ANT as in stock',len(s.ant)==1 and s.ant[0][0]==0x31)
 s.ev(con(2,2));s.ev(bike(2,struct.pack('<HHHh',0x44,3600,180,250)));s.poll();ok('back after reconnecting',fec(s)[0]==5 and s.posts[-1]==(8,3,ID))
-s.u.mem_write(CTL+16,b'\0');s.u.mem_write(MODE,b'\1');s.poll();ok('switched off in the menu: link dropped',s.log[-1]==('0x76',2,0x13));s.ev(E(0x11,2,b'\x16'));n=len(calls(s));s.poll();ok('closed and not searched',s.m(FEC,1)==b'\0' and len(calls(s))==n)
+s.u.mem_write(CTL+16,b'\0');s.u.mem_write(MODE,b'\1');s.poll();ok('switched off in the menu: link dropped',s.log[-1]==('0x76',2,0x13));s.ev(E(0x11,2,b'\x16'));n=len(calls(s));s.poll();ok('not searched; receiver left at 3, so that the stock code still closes its ANT channel',s.m(FEC,1)==b'\3' and len(calls(s))==n)
+def ready(mode=0):
+    s=trainer(mode=mode);s.poll();s.ev(timeout);s.poll();s.ev(con(0,2))
+    for e in((rsp(0),),(rsp(0),),(rsp(0),ind(0)),(rsp(0),ind(0))):s.poll();s.ev(*e)
+    return s
+W=lambda s:[x[3] for x in s.log if x[0]=='write']
+s=ready();s.u.mem_write(FEC,b'\0');s.ev(bike(0,struct.pack('<HHHh',0x44,3600,180,250)));s.poll();ok('ANT channel not open: receiver not touched',s.m(FEC,1)==b'\0' and s.posts==[])
+s.u.mem_write(FEC,b'\2');s.poll();ok('handed over once it is open',fec(s)[0]==5 and fec(s)[3]==250)
+s.u.mem_write(FEC,b'\0');s.ev(E(0x11,0,b'\x08'));ok('stock close first, then link loss: stays closed',s.m(FEC,1)==b'\0')
+s=ready();s.go(0xa6712,0x100000,100);s.fail={0xa3};s.poll();s.fail=set();s.poll();ok('refused write is repeated',W(s)[-2:]==['056400']*2);n=len(W(s));s.ev(rsp(0),ind(0));s.poll();ok('and sent only once',len(W(s))==n)
+s.go(0xa6712,0x100000,100);s.poll();s.ev(rsp(0),ind(0,b'\x80\5\5'))
+for _ in range(2):s.poll();s.ev(rsp(0),ind(0))
+s.go(0xa6712,0x100000,90);s.poll();ok('control lost: requested again before the next command',W(s)[-4:]==['056400','00','07','055a00'])
+s=ready();h=s.u.hook_add(UC_HOOK_CODE,lambda u,a,n,_:u.mem_write(0x20004710,b'\0'),begin=0xa65c0,end=0xa65c0);s.ev(bike(0,struct.pack('<HHHh',0x44,3600,180,250)));s.poll();ok('link lost while handing over values: searching',s.m(FEC,1)==b'\3')
 s=trainer(mode=2);s.poll();s.ev(timeout);s.poll();s.ev(con(0,2),bike(0,struct.pack('<HHHh',0x44,0,0,0)));s.poll();ok('pairing menu: trainer found with its ID',s.posts==[(8,0,ID)])
 for v in('stock','helio'):
     s=Sim(v=v);r=[];s.u.hook_add(UC_HOOK_CODE,lambda u,a,n,_:(r.append(s.m(s.r(0),8)[0]),s.stub(u,a,n,0)),begin=0x96498,end=0x96498);s.boot();s.go(0xa6712,0x100000,100);ok(v+': no BLE trainer set, ANT trainer command sent',r==[0x31])
