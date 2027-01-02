@@ -97,4 +97,19 @@ s=Sim(v='helio-diag');s.boot();s.fail={0x8c};ok('diag: 165 connect refused',s.sh
 s.fail=set();ok('diag: 180 searching',s.shown()==180)
 s.ev(con(0,2));ok('diag: 195 connected without data',s.shown()==195)
 s.ev(hvx(0,b'\0\x58'));ok('diag: real value',s.shown()==88)
+S=0x20004a48   # recorder state: +1 = record heart rate, +0x40 = heart rate sample
+def ride(s):   # the real start-of-ride check, up to the instruction that stores the flag
+    u=s.u;u.mem_write(S+1,b'\x55');u.reg_write(UC_ARM_REG_R5,S);u.reg_write(UC_ARM_REG_SP,0x2003f000)
+    u.emu_start(0x9d046|1,0x9d054,count=20000);assert u.reg_read(UC_ARM_REG_PC)==0x9d054 and u.reg_read(UC_ARM_REG_SP)==0x2003f000
+    return s.m(S+1,1)[0]
+def fields(s):   # the real FIT record definition, as handed to the writer
+    d=[];u=s.u
+    h=u.hook_add(UC_HOOK_CODE,lambda u,a,n,_:(d.append(s.m(s.r(1),s.r(2))),s.stub(u,a,n,0)),begin=0xbe440,end=0xbe440)
+    s.go(0x9c54c,0x100000);u.hook_del(h);d=d[0];return [d[5+3*i] for i in range(d[4])]
+s=Sim(v='stock');s.init();ok('stock: no ANT sensor, heart rate left out of the ride',ride(s)==0 and 3 not in fields(s))
+s=Sim();s.boot();s.poll();ok('ride started before the strap connects: heart rate field present',ride(s)==1 and 3 in fields(s));print('    ',fields(s))
+s.ev(con(0,2),hvx(0,b'\0\x58'));ok('ride started with the strap connected: same',ride(s)==1 and 3 in fields(s))
+s=Sim(0x20005000);s.boot();ok('RAM fallback records like stock',ride(s)==0 and 3 not in fields(s))
+for v in('stock','helio'):
+    s=Sim(v=v);s.init();s.u.mem_write(REC+24,b'\1\1');s.u.mem_write(REC+40,b'\5');ok(v+': connected ANT sensor recorded',ride(s)!=0 and 3 in fields(s))
 print('ALL PASS')

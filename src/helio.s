@@ -271,6 +271,18 @@ hr_update:
 1:  vmov s0, r0
     pop  {r1, pc}
 
+@ ---- replaces the call at 0x9d04e, run when a ride starts: "is there a heart rate sensor to record?"
+@ Asked once per ride, so the answer must not depend on the strap being connected at that moment.
+.global hr_record
+.thumb_func
+hr_record:
+    push {r4, lr}
+    bl   SENSOR_CTL
+    cbnz r0, 1f
+    ldr  r4, =REC
+    ldrb.w r0, [r4, #TWO]
+1:  pop  {r4, pc}
+
 .balign 4
 scan: .byte 0, 1
       .hword 320, 40, 0       @ 200 ms interval, 25 ms window, no timeout

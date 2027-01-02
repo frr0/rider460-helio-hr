@@ -17,7 +17,9 @@ firmware: a few hundred bytes are added to the original application.
 | Write, read back and restore one page through Engineer Mode | works on the device |
 | `rider460.py` | `diag` and `apply` used on the device; `backup` and `restore` not yet |
 | Reconnect after going out of range | emulator only |
-| Battery use, heart rate in recorded rides | not measured yet |
+| Heart rate in recorded rides | FIT record field: emulator only; average and maximum: from reading the code. All were missing on the device before this was added |
+| Downloading rides with the Bryton phone app | **does not work** on the device with the patch installed; cause under investigation. Copy `Activities/*.fit` over USB instead |
+| Battery use | not measured yet |
 
 ## Requirements
 
@@ -79,7 +81,7 @@ update is expected to remove the patch.
 ## How it works
 
 The application runs on a Nordic nRF52840-class chip with a SoftDevice whose BLE API matches the public S140 headers.
-Stock firmware configures one peripheral link (the phone) and no central links. The patch hooks six places:
+Stock firmware configures one peripheral link (the phone) and no central links. The patch hooks seven places:
 
 | Address | Hook |
 |---|---|
@@ -89,6 +91,7 @@ Stock firmware configures one peripheral link (the phone) and no central links. 
 | `0xe7954` | "is this source connected?": yes while the strap delivers values, otherwise the stock ANT answer |
 | `0xe784e` | heart rate read: returns the strap's value |
 | `0xe77f4` | heart rate update: uses the strap's value when no ANT sensor is connected |
+| `0x9d04e` | start of a ride: "record heart rate?" is yes even without a paired ANT sensor |
 
 The new code sits in zero padding at `0xf0900`. Without the strap, the stock heart rate path is kept, including ANT
 sensors. The strap takes priority when both are present. The device looks for the strap whenever it is on, not only
@@ -107,7 +110,7 @@ Vendor commands travel in SCSI READ(10)/WRITE(10). CDB bytes 4-5 are the 2 KB ch
 | `0x0e` | **erases the external flash** |
 
 **The bootloader ignores the SCSI opcode**, so a "read" with the wrong sub-command writes or erases. The script only
-sends the first three, and only writes four application pages. It never writes the bootloader.
+sends the first three, and only writes five application pages. It never writes the bootloader.
 
 ## Development
 
