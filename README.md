@@ -12,13 +12,13 @@ firmware: a few hundred bytes are added to the original application.
 
 | | |
 |---|---|
-| Shows the strap's heart rate (bpm and % fields) | works on the device with every ANT+ source off; tested with the diagnostic variant, which has the same connection code |
+| Shows the strap's heart rate (bpm and % fields) | works on the device with every ANT+ source off |
 | Boots with a patched application | works on the device |
 | Write, read back and restore one page through Engineer Mode | works on the device |
-| `rider460.py` | `diag` and `apply` used on the device; `backup` and `restore` not yet |
+| `rider460.py` | `backup`, `diag` and `apply` used on the device; `restore` not yet |
 | Reconnect after going out of range | emulator only |
-| Heart rate in recorded rides | FIT record field: emulator only; average and maximum: from reading the code. All were missing on the device before this was added |
-| Downloading rides with the Bryton phone app | **did not work** on the device with the first version of the patch. A PC connecting like the phone got no answer to its MTU request, even with the strap off. The fix for that is tested in the emulator only, and whether it is enough for the app is not known yet. Until then, copy `Activities/*.fit` over USB |
+| Heart rate in recorded rides | works on the device: heart rate curve, average and maximum were present in a short test ride |
+| Downloading rides with the Bryton phone app | works on the device: the test ride was downloaded. The first version of the patch broke this; if you installed it, run `apply` again |
 | Battery use | not measured yet |
 
 ## Requirements
