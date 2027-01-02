@@ -20,6 +20,8 @@ firmware: a few hundred bytes are added to the original application.
 | Heart rate in recorded rides | works on the device: heart rate curve, average and maximum were present in a short test ride |
 | Downloading rides with the Bryton phone app | works on the device: the test ride was downloaded. The first version of the patch broke this; if you installed it, run `apply` again |
 | Battery use | not measured yet |
+| `--garmin-fit`: rides name a Garmin Edge 1050 | emulator only. Not known: whether the Bryton app and its uploads accept such a ride |
+| `--trainer`: one BLE smart trainer (FTMS) | emulator only, with no real trainer. Not known: whether the RAM suffices for a third link; if not, the patch falls back to the strap alone |
 
 ## Requirements
 
@@ -78,6 +80,28 @@ shows a fixed number (a percentage field shows it relative to your maximum heart
 `sudo python3 rider460.py status` shows what is installed, and `restore` puts the stock pages back. A Bryton firmware
 update is expected to remove the patch.
 
+## Options
+
+Both are off unless given, and both can be added to `apply` and `diag`. To change them, run the command again.
+
+**`--garmin-fit`** writes manufacturer Garmin and product Edge 1050 (4440) into the `file_id` of each ride. The data and the
+serial number are not changed. Rides recorded earlier keep their name. Garmin Connect is
+reported to need the Unit ID of a real device for Training Status, challenges and badges; this option does not provide one.
+
+**`--trainer SETTINGS`** connects to one Bluetooth-only smart trainer that speaks FTMS. Get the settings on a Linux PC, while
+pedalling and with no app connected to the trainer:
+
+```sh
+bluetoothctl --timeout 15 scan le                       # shows the address
+python3 trainer_probe.py 11:22:33:44:55:66 random       # or: public; prints the --trainer line
+```
+
+After installing, add the trainer on the Rider as if it were an ANT+ one. It appears with a number derived from its
+address. Speed, cadence and power come from the trainer; target power, grade and resistance are sent to it. While the trainer
+is switched on in the sensor menu the Rider searches for it, so switch it off for outdoor rides. An ANT+ trainer cannot be
+controlled while the BLE one is connected. Run the probe again after a trainer firmware update, because the attribute
+handles may move.
+
 ## How it works
 
 The application runs on a Nordic nRF52840-class chip with a SoftDevice whose BLE API matches the public S140 headers.
@@ -85,7 +109,7 @@ Stock firmware configures one peripheral link (the phone) and no central links. 
 
 | Address | Hook |
 |---|---|
-| `0xa7588` | enables BLE with one extra central link; falls back to the stock configuration if RAM is short |
+| `0xa7588` | enables BLE with one extra central link; and one more with `--trainer`; falls back step by step to the stock configuration if RAM is short |
 | `0xc5aba` | takes the strap's events out of the queue before the stock observers see them |
 | `0xe7830` | sensor task cycle: starts or retries the connection |
 | `0xe7954` | "is this source connected?": yes while the strap delivers values, otherwise the stock ANT answer |
@@ -93,6 +117,12 @@ Stock firmware configures one peripheral link (the phone) and no central links. 
 | `0xe77f4` | heart rate update: uses the strap's value when no ANT sensor is connected |
 | `0x9d04e` | start of a ride: "record heart rate?" is yes even without a paired ANT sensor |
 | `0xc5c18`, `0xc5c6c`, `0xc5cd0`, `0xc5cf2`, `0xc5d54`, `0xc5d6a`, `0xc5d74` | stock GATT module (MTU and data length): works for the phone on any connection handle, not only 0 |
+| `0x9c39e` | writes the ride's `file_id`: product and manufacturer, if `--garmin-fit` was given |
+| `0xb9534` | sends a page to an ANT+ FE-C trainer: goes to the BLE trainer as an FTMS command if one is connected |
+
+The stock trainer code only knows ANT+ FE-C. The patch turns FTMS Indoor Bike Data into FE-C pages and hands them to the
+stock decoder, so pairing, menus and recording are stock. With a trainer set, the SoftDevice gets 16 bytes less RAM, which
+hold the trainer state.
 
 The new code sits in zero padding at `0xf0900`. Without the strap, the stock heart rate path is kept, including ANT
 sensors. The strap takes priority when both are present. The device looks for the strap whenever it is on, not only
@@ -111,7 +141,7 @@ Vendor commands travel in SCSI READ(10)/WRITE(10). CDB bytes 4-5 are the 2 KB ch
 | `0x0e` | **erases the external flash** |
 
 **The bootloader ignores the SCSI opcode**, so a "read" with the wrong sub-command writes or erases. The script only
-sends the first three, and only writes five application pages. It never writes the bootloader.
+sends the first three, and only writes seven application pages. It never writes the bootloader.
 
 ## Development
 

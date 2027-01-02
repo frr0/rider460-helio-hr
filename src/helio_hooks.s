@@ -29,3 +29,7 @@ bl gatt_callback
 bl gatt_data_length
 .section .h14,"ax"
 bl gatt_mtu_request
+.section .h15,"ax"
+bl fit_id
+.section .h16,"ax"
+b.w trainer_send
