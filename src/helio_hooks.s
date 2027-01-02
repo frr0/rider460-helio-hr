@@ -15,3 +15,17 @@ bl hr_poll
 bl hr_state
 .section .h7,"ax"
 bl hr_record
+.section .h8,"ax"
+b.w gatt_event
+.section .h9,"ax"
+bl gatt_mtu_request
+.section .h10,"ax"
+bl gatt_callback
+.section .h11,"ax"
+bl gatt_mtu_reply
+.section .h12,"ax"
+bl gatt_callback
+.section .h13,"ax"
+bl gatt_data_length
+.section .h14,"ax"
+bl gatt_mtu_request

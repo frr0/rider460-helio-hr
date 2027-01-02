@@ -40,7 +40,7 @@ class Sim:
         elif k==0x8c:s.log.append(('connect',s.m(s.r(0),7).hex(),s.m(s.r(1),13).hex(),struct.unpack('<4H',s.m(s.r(2),8)),s.r(3),ret))
         elif k==0xa3:
             w=s.m(s.r(1),12);v=struct.unpack_from('<I',w,8)[0];s.log.append(('write',s.r(0),w[:8].hex(),s.m(v,2).hex(),ret))
-        else:s.log.append((hex(k),s.r(0),s.r(1) if k in(0x76,0xb5) else s.m(s.r(1),8).hex() if s.r(1) else 0))
+        else:s.log.append((hex(k),s.r(0),s.r(1) if k in(0x76,0xa5,0xb5) else s.m(s.r(1),8).hex() if s.r(1) else 0))
         u.reg_write(UC_ARM_REG_R0,ret)
     def go(s,a,end,r0=0):
         sp=0x2003f000;s.u.reg_write(UC_ARM_REG_SP,sp);s.u.reg_write(UC_ARM_REG_LR,0x100001);s.u.reg_write(UC_ARM_REG_R0,r0)
@@ -112,4 +112,17 @@ s.ev(con(0,2),hvx(0,b'\0\x58'));ok('ride started with the strap connected: same'
 s=Sim(0x20005000);s.boot();ok('RAM fallback records like stock',ride(s)==0 and 3 not in fields(s))
 for v in('stock','helio'):
     s=Sim(v=v);s.init();s.u.mem_write(REC+24,b'\1\1');s.u.mem_write(REC+40,b'\5');ok(v+': connected ANT sensor recorded',ride(s)!=0 and 3 in fields(s))
+CTX,CB,APP=(struct.unpack('<I',STOCK[a-0x30000:][:4])[0] for a in(0xa7c80,0xa7c84,0xa77d0));CTX+=0x40   # GATT module, its callback, app BLE state
+def phone(v,c):   # real GATT module: phone connects on handle c and negotiates; returns SoftDevice calls and what the app learned
+    s=Sim(v=v);u=s.u;u.reg_write(UC_ARM_REG_R1,CB);s.go(0xc5be0,0x100000,CTX);u.mem_write(APP+0x22,struct.pack('<H',c));u.mem_write(APP+0x19,b'\0');s.same=True
+    for e in(con(c,1),E(0x55,c,b'\x05\x02'),E(0x23,c,struct.pack('<4H',251,251,2120,2120)),E(0x24,c,struct.pack('<4H',251,251,2120,2120)),E(0x3a,c,struct.pack('<HHH',0,0,247)),E(0x26,0xffff)):
+        u.mem_write(0x2003e000,e+bytes(60));u.reg_write(UC_ARM_REG_R1,CTX);s.go(0xc5c18,0x100000,0x2003e000);s.same&=s.m(0x2003e000,len(e))==e
+    return s.log,(s.m(APP+0x19,1),s.m(APP+0x34,8)),s.m(CTX,14),s.same
+base=phone('stock',0);print('    ',base[0],base[1])
+ok('stock: phone on handle 0 gets its MTU answer',('0xb5',0,153) in base[0])
+ok('stock: phone on handle 1 gets no answer',phone('stock',1)[0]==[])
+for v in('helio','helio-diag'):
+    ok(v+': handle 0 as stock',phone(v,0)==base)
+    for c in(1,2):
+        g=phone(v,c);ok(f'{v}: phone on handle {c} negotiates like stock on 0',g==([(x[0],c)+x[2:] for x in base[0]],)+base[1:])
 print('ALL PASS')

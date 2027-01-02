@@ -18,7 +18,7 @@ firmware: a few hundred bytes are added to the original application.
 | `rider460.py` | `diag` and `apply` used on the device; `backup` and `restore` not yet |
 | Reconnect after going out of range | emulator only |
 | Heart rate in recorded rides | FIT record field: emulator only; average and maximum: from reading the code. All were missing on the device before this was added |
-| Downloading rides with the Bryton phone app | **does not work** on the device with the patch installed; cause under investigation. Copy `Activities/*.fit` over USB instead |
+| Downloading rides with the Bryton phone app | **did not work** on the device with the first version of the patch. A PC connecting like the phone got no answer to its MTU request, even with the strap off. The fix for that is tested in the emulator only, and whether it is enough for the app is not known yet. Until then, copy `Activities/*.fit` over USB |
 | Battery use | not measured yet |
 
 ## Requirements
@@ -81,7 +81,7 @@ update is expected to remove the patch.
 ## How it works
 
 The application runs on a Nordic nRF52840-class chip with a SoftDevice whose BLE API matches the public S140 headers.
-Stock firmware configures one peripheral link (the phone) and no central links. The patch hooks seven places:
+Stock firmware configures one peripheral link (the phone) and no central links. The patch hooks these places:
 
 | Address | Hook |
 |---|---|
@@ -92,6 +92,7 @@ Stock firmware configures one peripheral link (the phone) and no central links. 
 | `0xe784e` | heart rate read: returns the strap's value |
 | `0xe77f4` | heart rate update: uses the strap's value when no ANT sensor is connected |
 | `0x9d04e` | start of a ride: "record heart rate?" is yes even without a paired ANT sensor |
+| `0xc5c18`, `0xc5c6c`, `0xc5cd0`, `0xc5cf2`, `0xc5d54`, `0xc5d6a`, `0xc5d74` | stock GATT module (MTU and data length): works for the phone on any connection handle, not only 0 |
 
 The new code sits in zero padding at `0xf0900`. Without the strap, the stock heart rate path is kept, including ANT
 sensors. The strap takes priority when both are present. The device looks for the strap whenever it is on, not only
